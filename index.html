@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Light Wars AR — True Aim</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #070b14; color: #e8f1ff;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    .hud {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; gap: 12px;
+      pointer-events: none; z-index: 10;
+    }
+    .bar-box {
+      flex: 1; background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .bar-label { font-size: 13px; margin-bottom: 5px; display: flex; justify-content: space-between; }
+    .bar { height: 10px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+    .bar-fill { height: 100%; width: 100%; transition: width 0.12s linear; }
+    #p1Bar { background: #38bdf8; }
+    #p2Bar { background: #fb7185; }
+    #status {
+      position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+      background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(148, 163, 184, 0.35);
+      padding: 6px 14px; border-radius: 999px; font-size: 13px;
+      pointer-events: none; z-index: 10; white-space: nowrap;
+    }
+    .controls {
+      position: fixed; bottom: 18px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+      z-index: 10; pointer-events: none;
+    }
+    .move-group { display: flex; gap: 10px; pointer-events: auto; }
+    button {
+      border: none; border-radius: 14px; padding: 14px 18px;
+      font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
+    }
+    .move-btn { background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148,163,184,0.4); min-width: 62px; }
+    #fireBtn { pointer-events: auto; background: linear-gradient(135deg, #f43f5e, #fb7185); padding: 16px 26px; }
+    #restartBtn {
+      display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      z-index: 20; background: #22c55e; padding: 16px 28px; font-size: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="bar-box">
+      <div class="bar-label"><span>أنت (P1)</span><span id="p1HpText">100</span></div>
+      <div class="bar"><div id="p1Bar" class="bar-fill"></div></div>
+    </div>
+    <div class="bar-box">
+      <div class="bar-label"><span>الخصم (P2)</span><span id="p2HpText">100</span></div>
+      <div class="bar"><div id="p2Bar" class="bar-fill"></div></div>
+    </div>
+  </div>
+
+  <div id="status">التصويب خارج الخصم = لا دمج</div>
+  <button id="restartBtn">إعادة الجولة</button>
+  <canvas id="game"></canvas>
+
+  <div class="controls">
+    <div class="move-group">
+      <button class="move-btn" id="leftBtn">◀</button>
+      <button class="move-btn" id="rightBtn">▶</button>
+    </div>
+    <button id="fireBtn">إطلاق 🔥</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const p1Bar = document.getElementById("p1Bar");
+    const p2Bar = document.getElementById("p2Bar");
+    const p1HpText = document.getElementById("p1HpText");
+    const p2HpText = document.getElementById("p2HpText");
+    const statusEl = document.getElementById("status");
+    const fireBtn = document.getElementById("fireBtn");
+    const restartBtn = document.getElementById("restartBtn");
+
+    let W = 0, H = 0;
+    function resize() {
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    const p1 = { x: W * 0.5, y: H * 0.82, r: 24, hp: 100, speed: 5.5 };
+    const p2 = { x: W * 0.5, y: H * 0.30, r: 34, hp: 100, vx: 2.3, dir: 1 };
+
+    let aimX = W * 0.5;
+    let aimY = H * 0.30;
+    let bullets = [];
+    let keys = { left: false, right: false };
+    let gameOver = false;
+    let lastShot = 0;
+
+    function isAimingAtEnemy(x, y) {
+      return Math.hypot(x - p2.x, y - p2.y) <= p2.r;
+    }
+
+    function updateHud() {
+      p1Bar.style.width = Math.max(0, p1.hp) + "%";
+      p2Bar.style.width = Math.max(0, p2.hp) + "%";
+      p1HpText.textContent = Math.max(0, Math.round(p1.hp));
+      p2HpText.textContent = Math.max(0, Math.round(p2.hp));
+    }
+
+    function resetGame() {
+      p1.hp = 100;
+      p2.hp = 100;
+      p1.x = W * 0.5;
+      p2.x = W * 0.5;
+      bullets = [];
+      gameOver = false;
+      restartBtn.style.display = "none";
+      statusEl.textContent = "التصويب خارج الخصم = لا دمج";
+      updateHud();
+    }
+
+    function shoot() {
+      if (gameOver) return;
+      const now = performance.now();
+      if (now - lastShot < 220) return;
+      lastShot = now;
+
+      const onTarget = isAimingAtEnemy(aimX, aimY);
+      const angle = Math.atan2(aimY - p1.y, aimX - p1.x);
+
+      bullets.push({
+        x: p1.x,
+        y: p1.y - p1.r,
+        vx: Math.cos(angle) * 15,
+        vy: Math.sin(angle) * 15,
+        r: 7,
+        canDamage: onTarget
+      });
+
+      if (!onTarget) {
+        statusEl.textContent = "التصويب مو عليه — بدون دمج";
+      }
+    }
+
+    canvas.addEventListener("pointermove", (e) => { aimX = e.clientX; aimY = e.clientY; });
+    canvas.addEventListener("pointerdown", (e) => { aimX = e.clientX; aimY = e.clientY; });
+
+    function bindHold(btn, prop) {
+      btn.addEventListener("pointerdown", (e) => { e.preventDefault(); keys[prop] = true; });
+      ["pointerup", "pointercancel", "pointerleave"].forEach(ev =>
+        btn.addEventListener(ev, () => { keys[prop] = false; })
+      );
+    }
+    bindHold(document.getElementById("leftBtn"), "left");
+    bindHold(document.getElementById("rightBtn"), "right");
+    fireBtn.addEventListener("click", shoot);
+    restartBtn.addEventListener("click", resetGame);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a") keys.left = true;
+      if (e.key === "ArrowRight" || e.key === "d") keys.right = true;
+      if (e.key === " ") shoot();
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a") keys.left = false;
+      if (e.key === "ArrowRight" || e.key === "d") keys.right = false;
+    });
+
+    function loop() {
+      ctx.clearRect(0, 0, W, H);
+
+      if (!gameOver) {
+        if (keys.left) p1.x -= p1.speed;
+        if (keys.right) p1.x += p1.speed;
+        p1.x = Math.max(p1.r + 12, Math.min(W - p1.r - 12, p1.x));
+        p1.y = H * 0.82;
+
+        p2.y = H * 0.30;
+        p2.x += p2.vx * p2.dir;
+        if (p2.x < p2.r + 20 || p2.x > W - p2.r - 20) p2.dir *= -1;
+      }
+
+      const onTarget = isAimingAtEnemy(aimX, aimY);
+
+      // خط التصويب
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([7, 7]);
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(aimX, aimY);
+      ctx.strokeStyle = onTarget ? "rgba(74, 222, 128, 0.9)" : "rgba(148, 163, 184, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+
+      // مؤشر التصويب
+      ctx.beginPath();
+      ctx.arc(aimX, aimY, 16, 0, Math.PI * 2);
+      ctx.strokeStyle = onTarget ? "#4ade80" : "#94a3b8";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // الخصم
+      ctx.beginPath();
+      ctx.arc(p2.x, p2.y, p2.r, 0, Math.PI * 2);
+      ctx.fillStyle = "#f43f5e";
+      ctx.fill();
+      ctx.lineWidth = onTarget ? 4 : 2;
+      ctx.strokeStyle = onTarget ? "#4ade80" : "#fecdd3";
+      ctx.stroke();
+
+      // اللاعب
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, p1.r, 0, Math.PI * 2);
+      ctx.fillStyle = "#0ea5e9";
+      ctx.fill();
+
+      // الطلقات
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.x += b.vx;
+        b.y += b.vy;
+
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fillStyle = b.canDamage ? "#fde047" : "#94a3b8";
+        ctx.fill();
+
+        const hitEnemy = Math.hypot(b.x - p2.x, b.y - p2.y) <= p2.r + b.r;
+        if (hitEnemy) {
+          if (b.canDamage) {
+            p2.hp = Math.max(0, p2.hp - 15);
+            updateHud();
+            statusEl.textContent = "تصويب صحيح — دمج -15";
+            if (p2.hp <= 0 && !gameOver) {
+              gameOver = true;
+              statusEl.textContent = "فزت بالجولة!";
+              restartBtn.style.display = "block";
+            }
+          } else {
+            statusEl.textContent = "طلقة بلا دمج (التصويب لم يكن عليه)";
+          }
+          bullets.splice(i, 1);
+          continue;
+        }
+
+        if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) {
+          bullets.splice(i, 1);
+        }
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    updateHud();
+    loop();
+  </script>
+</body>
+</html>
